@@ -1,0 +1,558 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[magyar]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{float}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{subcaption}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+\setlist{itemsep=2pt,topsep=4pt}
+
+\theoremstyle{definition}
+\newtheorem{definicio}{Definíció}
+\newtheorem{feltetel}{Feltevés}
+\theoremstyle{plain}
+\newtheorem{lemma}{Lemma}
+\newtheorem{tetel}{Tétel}
+\newtheorem{allitas}{Állítás}
+
+\floatname{algorithm}{Algoritmus}
+\algrenewcommand\algorithmicwhile{\textbf{amíg}}
+\algrenewcommand\algorithmicdo{\textbf{ismételd}}
+\algrenewcommand\algorithmicend{\textbf{vége}}
+\algrenewcommand\algorithmicif{\textbf{ha}}
+\algrenewcommand\algorithmicthen{\textbf{akkor}}
+\algrenewcommand\algorithmicelse{\textbf{különben}}
+\algrenewcommand\algorithmicfor{\textbf{minden}}
+\algrenewcommand\algorithmicrequire{\textbf{Bemenet:}}
+\algrenewcommand\algorithmicensure{\textbf{Kimenet:}}
+
+\addto\captionsmagyar{\renewcommand{\abstractname}{Absztrakt}}
+
+\newcommand{\Mvalid}{M_{\mathrm{valid}}}
+\newcommand{\Mrefl}{M_{\mathrm{refl}}}
+\newcommand{\Nmax}{N_{\max}}
+\newcommand{\Tmax}{T_{\max}}
+
+\title{\textbf{Mobil ad hoc hálózatok részlegesen megfigyelhető világok lefedésére}\\[4pt]
+\large A CADENCE és DADENCE algoritmusok eredményeinek összefoglalása és reprodukciója}
+\author{Horánszki Patrik \qquad Nagy Tamás\\[4pt]\small ELTE Informatikai Kar, MSc}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+A riport E.~Meriaux, S.~Wen és szerzőtársaik \emph{On Mobile Ad Hoc Networks for Coverage of
+Partially Observable Worlds} című cikkének~\cite{meriaux2025} eredményeit tekinti át. A cikk a
+klasszikus művészeti galéria problémát (AGP) és annak kooperatív változatát (CGAGP) általánosítja
+egy \emph{online}, részlegesen megfigyelhető környezetre (POCGAGP), majd két megoldó algoritmust
+javasol: a centralizált CADENCE-t és a decentralizált DADENCE-t. Bemutatjuk a probléma formális
+modelljét, a két algoritmus működését, a szerzők elméleti garanciáit (Lemma~1, Tétel~1,
+Állítások~1-3) bizonyításvázlattal, valamint a 12\,000 szimulációra épülő kísérleti
+összehasonlítást hét referencia-módszerrel szemben. Végül saját Python demonstrátorunkon
+45 futásból álló mini-benchmarkkal ellenőrizzük, hogy a cikk fő kvalitatív megállapításai
+reprodukálhatók-e.
+\end{abstract}
+
+%=====================================================================
+\section{Bevezetés és motiváció}
+
+A mobil ad hoc hálózatok (MANET) olyan mobil szenzor-csomópontokból álló hálózatok, amelyek előre
+rögzített infrastruktúra és topológia nélkül, valós időben szerveződnek. Tipikus alkalmazási
+területük a katasztrófa sújtotta épületek, földalatti bányák és alagutak, ahol a kommunikációt
+vastag fal, kőzet vagy fémszerkezet akadályozza, a korábbi térképek pedig elavultak vagy nem is
+léteznek. Ilyenkor a hálózatnak egyszerre két feladatot kell megoldania:
+\begin{enumerate}
+  \item \textbf{lefedés} - a tér minden pontja legyen legalább egy csomópont ,,látóterében'';
+  \item \textbf{összefüggőség} - a csomópontok (egy vagy több ugráson át) kommunikálni tudjanak
+        egymással és a külvilággal.
+\end{enumerate}
+Ha a kommunikációt a rálátás (line of sight) modellezi, a probléma közeli rokona a
+számítási geometria klasszikus \emph{művészeti galéria problémájának} (Art Gallery Problem, AGP):
+hány őr kell egy $n$ csúcsú sokszög minden pontjának megfigyeléséhez? Chvátal tétele szerint
+$\lfloor n/3\rfloor$ őr mindig elég~\cite{chvatal}. A \emph{kooperatív} változat (CGAGP) azt is
+megköveteli, hogy az őrök láthatósági gráfja összefüggő legyen; ortogonális, $n$ csúcsú és $h$
+lyukkal rendelkező sokszögre ismert felső korlát~\cite{zylinski}:
+\begin{equation}
+  M_{\mathrm{CGAGP}} = \frac{n+2h-4}{2}. \label{eq:cgagp}
+\end{equation}
+Az optimális őrszám meghatározása mindkét változatban NP-nehéz, és - ami a gyakorlatban döntő -
+mindkettő \emph{offline}: a világot előre ismertnek tételezi fel. A cikk fő hozzájárulásai:
+\begin{itemize}
+  \item a \textbf{POCGAGP} (Partially Observable Cooperative Guard Art Gallery Problem) formális
+        definíciója, amely online, ismeretlen környezetre terjeszti ki a CGAGP-t;
+  \item két algoritmus: \textbf{CADENCE} (centralizált) és \textbf{DADENCE} (decentralizált),
+        bizonyított lefedési és összefüggőségi garanciákkal;
+  \item egy 1500 ortogonális tesztvilágból álló benchmark és egy \textbf{quadtree-alapú
+        komplexitásmérték};
+  \item kiterjedt összehasonlítás rácsos, potenciálmezős, frontier-alapú és megerősítéses tanuló
+        (MARL) módszerekkel.
+\end{itemize}
+
+%=====================================================================
+\section{A probléma formális modellje}
+
+\begin{definicio}[Részlegesen megfigyelhető CGAGP]
+Adott egy kezdetben ismeretlen $W\subset\mathbb{R}^N$ világ és mobil ágensek változó méretű hálózata.
+Olyan \emph{online} telepítési stratégiát keresünk, amely csak az eddig gyűjtött információ alapján
+mozgatja az ágenseket, fokozatosan felfedezi $W$-t, és végül olyan pozíciókban áll meg, ahonnan az
+ágensek \emph{együttesen} és \emph{kooperatívan} (összefüggő hálózatként) megfigyelik az egész világot.
+\end{definicio}
+
+Két erőforrás-korlát teszi a feladatot értelmessé. \textbf{1.~követelmény} ($\Tmax$): a telepítésnek
+véges időhorizonton belül kell befejeződnie - végtelen idő mellett ugyanis elég lenne először
+felderíteni a világot, majd offline megoldani a CGAGP-t. \textbf{2.~követelmény} ($\Nmax$): az
+egyszerre jelen lévő ágensek száma korlátos - korlátlan ágensszámmal a világ minden pontjára
+tehetnénk egyet. A \textbf{3.~követelmény} szerint az ágensek láthatósági gráfja \emph{minden
+időpillanatban} összefüggő.
+
+\begin{definicio}[Látómező]
+Egy $W\subset\mathbb{R}^2$ világ és $A\subseteq W$ ágenshalmaz esetén
+\[
+F_W(A)=\bigcup_{a\in A}\bigl\{x\in W:\ tx+(1-t)a\in W\quad \forall t\in(0,1)\bigr\},
+\]
+azaz azon pontok halmaza, amelyekre legalább egy ágensből akadálymentes egyenes szakasz vezet.
+\end{definicio}
+
+A $G(A)$ \emph{láthatósági gráf} csúcsai az ágensek, élei a kölcsönösen látható párok. A modell egy
+rögzített $x_d$ \emph{telepítési pontot} (pszeudo-ágenst) is tartalmaz: az ágensek itt lépnek be és
+ki, és ez képviseli a kapcsolatot a külvilággal.
+
+\begin{definicio}[POCGAGP ortogonális síkon, fenntartott lefedéssel és összefüggőséggel]
+Adott $W\subset\mathbb{R}^2$ ortogonális világ, $\Nmax$ és $x_d\in W$. Építsünk legfeljebb $\Nmax$
+ágensből álló MANET-et úgy, hogy $\Tmax$ időn belül az ágensek $A$ pozíciói mellett minden $t<\Tmax$
+pillanatban $G(A\cup\{x_d\})$ összefüggő legyen, és a lefedés ne csökkenjen:
+$F_W(A^-\cup\{x_d\})\subseteq F_W(A\cup\{x_d\})$; a folyamat végén pedig $F_W(A\cup\{x_d\})=W$.
+\end{definicio}
+
+A lefedés és az összefüggőség \emph{folyamatos} fenntartása gyakorlati igényből fakad: ha a hálózatra
+már csatlakozott egy felhasználó, a kapcsolatot nem szabad elveszítenie. A modell feltevései:
+
+\begin{feltetel}[Kölcsönös láthatóság]
+Ha $a_x$ látja $a_y$-t, akkor $a_y$ is látja $a_x$-et; így $G$ irányítatlan.
+\end{feltetel}
+\begin{feltetel}
+$W$ nem konvex, azaz legalább egy $270^\circ$-os belső szöge van.
+\end{feltetel}
+\begin{feltetel}[Diszkrét világ]
+A $\mathbb{Z}^2$-be diszkretizált világban nincs ,,sakktábla'' $2\times2$-es minta, vagyis két cella
+csak akkor érintkezhet egyetlen sarokponttal, ha mindkettő ugyanazzal a szomszéddal szomszédos.
+(Ez kizárja a ,,sarkon átlátás'' műtermékét.)
+\end{feltetel}
+
+%=====================================================================
+\section{A két algoritmus röviden}
+
+\subsection{CADENCE - centralizált, sarok-alapú telepítés}
+
+A CADENCE alapgondolata a számítási geometriából ismert tény: egy ortogonális világot összefüggő
+láthatósági gráffal teljesen le lehet fedni, ha minden \emph{reflex} ($270^\circ$-os) sarokba
+csúcsot teszünk - a reflex csúcsok láthatósági gráfja ráadásul bármely két pont közti legrövidebb
+utat is tartalmazza. A cikk ennél takarékosabb:
+
+\begin{definicio}[Valid sarok]
+$W$ valid sarkai a $270^\circ$-os belső szögei, \emph{kivéve} minden lyuk ,,bal-felső'' sarkát (a
+legnagyobb $y$, egyenlőség esetén legkisebb $x$ koordinátájú sarkot).
+\end{definicio}
+
+Az algoritmus (\ref{alg:cadence}.~algoritmus) egy $\alpha$ ,,fekete doboz'' szenzormodellt használ,
+amely visszaadja az eddig látott valid sarkokat. Amíg van megfigyelt, de még nem foglalt valid sarok,
+egy új ágens indul $x_d$-ből oda, és érkezése után újabb sarkok válnak láthatóvá.
+
+\begin{algorithm}[H]
+\caption{CADENCE (a cikk Alg.~1-e alapján)}\label{alg:cadence}
+\begin{algorithmic}[1]
+\Require ismeretlen $W$; $\alpha(X)$: a $F_W(X)$-ben látható valid sarkok; telepítési pont $x_d$
+\State $A\gets\emptyset$;\quad $S'\gets\alpha(\{x_d\})$
+\While{$S'\neq A$ \textbf{és} $S'\neq A\cup\{x_d\}$}
+  \State válassz $x\in S'\setminus(A\cup\{x_d\})$ \Comment{pl. $x_d$-hez legközelebbit}
+  \State $A\gets A\cup\{x\}$;\quad $S'\gets\alpha(A\cup\{x_d\})$
+\EndWhile
+\Ensure $A$ és $\mathcal{F}=F(A\cup\{x_d\})$
+\end{algorithmic}
+\end{algorithm}
+
+A gyakorlati (IV-A) változatban több ágens mozoghat egyszerre: lépésenként legfeljebb egy új ágens
+indul, ha van kiosztatlan valid sarok és $x_d$ szabad - így minden ágensnek \emph{saját célja} van.
+
+\subsection{DADENCE - decentralizált, közös célú telepítés}
+
+A DADENCE diszkrét világban fut. Az ágensek nem rögzített sarkokra tartanak, hanem lépésenként
+\emph{közösen} kiválasztanak egy $x^*$ célpontot a lefedett terület határán (border):
+\[
+x^*=\arg\min_{x\in B(\mathcal{F})}\sum_{s\in A\cup\{x_d\}}L_{x,s},
+\]
+ahol $L_{x,s}$ a legrövidebb út hossza a négyzetrács-gráfon. Ezután minden ágens deklarál egy
+mohó lépést $x^*$ felé (egy ,,szigorúan közelebbi'' szomszéd cellába). Azokat a lépéseket, amelyek
+megszakítanák az összefüggőséget vagy csökkentenék a lefedést, visszavonják (revert). Ha senki sem
+tud lépni, új ágens indul $x_d$-ből. Ha $x_d$ foglalt, a \emph{queue-jump} mechanizmus lép életbe:
+az $x_d$-ből $x^*$ felé vezető úton álló ágensek sora egy cellával előrecsúszik, így az új ágens
+gyakorlatilag ,,átugorja'' a sort. Mivel minden ágens ugyanazt a determinisztikus szabályt követi
+és megosztja a megfigyeléseit, a döntések központi vezérlő nélkül, lokálisan kiszámíthatók.
+
+Két optimalizáció: (i)~\emph{korai indítás} - ha a lefedés $t_h$ lépés óta nem nőtt, új ágens indul
+(ahol $t_h$ az ágensek átlagos távolsága $x^*$-tól); (ii)~\emph{élmetszés} - egy visszavont
+lépés élét az ágens törli saját gráfjából, így nem próbálkozik újra ugyanazzal.
+
+\subsection{Mohó deallokáció}
+
+Mindkét algoritmushoz tartozik egy utólagos lépés (a cikk Alg.~3-a): egy terminális pozícióban
+álló ágens \emph{felesleges}, ha eltávolítása mellett a lefedés nem csökken és a maradék gráf
+összefüggő marad. Ezeket egyenként, mohón visszahívjuk $x_d$-be. CADENCE-ben ez minden ágens
+célba érkezésekor futhat, DADENCE-ben csak a teljes lefedés után (előtte nincs terminális ágens).
+
+%=====================================================================
+\section{Elméleti eredmények}
+
+\begin{lemma}\label{lem:refl}
+Egy $n$ sarkú, $h$ lyukú ortogonális világ pontosan
+$\Mrefl=\dfrac{n+4h-4}{2}$ reflex sarkot tartalmaz.
+\end{lemma}
+\begin{proof}[Bizonyítás]
+Ortogonális sokszögben a $90^\circ$-os és $270^\circ$-os csúcsok különbsége a külső határon $4$,
+így a külső határ $n_{\mathrm{out}}$ csúcsából $\frac{n_{\mathrm{out}}}{2}-2$ reflex. A lyukak
+fordított irányításúak: egy $n_H$ csúcsú lyuk $\frac{n_H}{2}+2$ reflex sarkot ad. Összegezve:
+\[
+\frac{n_{\mathrm{out}}}{2}-2+\sum_{H}\Bigl(\frac{n_H}{2}+2\Bigr)=\frac{n+4h-4}{2}.\qedhere
+\]
+\end{proof}
+
+\begin{tetel}\label{thm:valid}
+Az 1. és 2. feltevés mellett egy ortogonális világ teljesen lefedhető összefüggő láthatósági
+gráffal úgy, hogy a csúcsokat a valid sarkokba tesszük; ezek száma
+\[
+\Mvalid=\frac{n+2h-4}{2}.
+\]
+\end{tetel}
+\begin{proof}[Bizonyításvázlat]
+Konstruáljunk $W'$-t úgy, hogy minden lyuk bal-felső sarkából egy elhanyagolható vastagságú,
+tengelypárhuzamos falat húzunk a külső határig vagy egy másik lyukig. Ez nem vágja szét a világot,
+de minden lyukat a külső határ részévé tesz, és lyukanként pontosan egy reflex sarkot szüntet meg.
+$W'$ lyukmentes, így minden reflex sarka valid, és a reflex-sarok tétel szerint ezekre helyezett
+csúcsok összefüggő, teljes lefedést adnak. A sarkok száma
+$\Mvalid=\Mrefl-h=\frac{n+2h-4}{2}$.
+\end{proof}
+
+Figyelemre méltó, hogy $\Mvalid$ \emph{megegyezik} a teljes információjú CGAGP~\eqref{eq:cgagp}
+legrosszabb esetre vonatkozó korlátjával - a CADENCE tehát online, ismeretlen világban sem használ
+több ágenst, mint amennyi offline, ismert világban garantáltan elég.
+
+\begin{allitas}[CADENCE helyessége]
+Az 1. és 2. feltevés mellett a CADENCE legfeljebb $\Mvalid$ ágenssel, véges időben megáll, a teljes
+világot lefedi, és futás közben $G(A\cup\{x_d\})$ végig összefüggő.
+\end{allitas}
+\begin{proof}[Bizonyításvázlat]
+Indirekt: tegyük fel, hogy megálláskor marad nem foglalt valid sarok. Ha egy ilyen látható lenne,
+a ciklus nem állt volna meg; így minden maradék sarok rejtett $A\cup\{x_d\}$ elől. A kölcsönös
+láthatóság miatt ekkor $A\cup\{x_d\}$ is rejtett lenne a maradék sarkok elől, ugyanakkor az
+1.~tétel szerint a valid sarkok gráfja összefüggő és lefedi $W$-t - ellentmondás. Új ágens mindig
+egy már látott sarokba kerül, így az összefüggőség és a lefedés minden lépésben megmarad.
+\end{proof}
+
+\begin{allitas}[DADENCE - összefüggőség]
+Az 1-3. feltevés mellett a DADENCE minden pozíció-módosítása megőrzi $\tilde G(A\cup\{x_d\})$
+összefüggőségét.
+\end{allitas}
+\begin{proof}[Bizonyításvázlat]
+Pozíció csak négy helyen változik. Új ágens indításakor $x_d$-be kerül, így a gráf nem változik.
+A queue-jump során az új pozíció egy meglévő ágens vagy $x_d$ szomszédja, tehát hozzá kapcsolódik.
+Az általános lépés után a revert-ciklus addig vonja vissza a lépéseket, amíg a gráf összefüggő -
+indukcióval az állítás minden lépésre teljesül.
+\end{proof}
+
+\begin{allitas}[DADENCE - teljes lefedés]
+Az 1-3. feltevés mellett a DADENCE véges sok lépés után eléri az $\tilde F(A\cup\{x_d\})=W$ állapotot.
+\end{allitas}
+\begin{proof}[Bizonyításvázlat]
+(a) A lefedés nem csökken: $x_d$ mindig lefedett, így indításkor és az onnan való ellépéskor nem
+vész el terület; az általános lépést a revert-ciklus csak akkor engedi, ha a lefedés megmarad.
+(b) A lefedés nő: az ágensek a legrövidebb úton haladnak $x^*$ felé; ha elakadnak, új ágens indul,
+így véges sok lépés után valaki eléri $x^*$-ot, és túllát a határon.
+\end{proof}
+
+Az ágenshatékonyság szempontjából a cikk egy további elméleti érvet is hoz: a csúcsőrökre
+(vertex guard, mint a CADENCE) a CGAGP-ben kedvezőtlenebb legrosszabb korlátok ismertek, mint a
+pontőrökre (point guard), ahol $\frac{n-2}{2}$ a korlát~\cite{zylinski}. A DADENCE nincs csúcsokhoz
+kötve, ezért elvben kevesebb ágenssel is boldogul.
+
+%=====================================================================
+\section{Kísérleti elrendezés a cikkben}
+
+\paragraph{Tesztvilágok.} A szerzők 15\,000 véletlen ,,dungeon'' világot generáltak három méretben
+($50\times50$, $100\times100$, $250\times250$ cella), amelyek folyosókat, szobákat és akadályokat
+tartalmaznak. Mivel a világméret önmagában rossz komplexitás-mérték (pl.~egy $100\times100$-as világ
+bonyolultabb lehet húsz $250\times250$-esnél), a világokat \textbf{quadtree-felbontásuk
+csúcsszáma} szerint rendezték: a teret rekurzívan negyedelik, amíg minden levél homogén (csak szabad
+vagy csak fal). Ezek alapján 60 komplexitási szintet (1000 csúcsos sávok 15\,000-től 74\,000-ig)
+képeztek, szintenként 5 világgal $\Rightarrow$ 300 világ. Minden világon 5 rögzített véletlen
+telepítési pontot használtak (ugyanazokat minden algoritmusra), így \textbf{1500 teszteset}
+algoritmusonként, összesen 8 algoritmussal \textbf{12\,000 szimuláció}.
+
+\paragraph{Erőforrások.} $\Nmax$ értéke az~\eqref{eq:cgagp} korlát, $\Tmax$ pedig a mérettel skálázódik:
+5\,000 / 10\,000 / 30\,000 lépés a három méretosztályban. Minden lépésben minden ágens legfeljebb
+egy szomszédos cellába léphet; egyidejű mozgások egy lépésnek számítanak.
+
+\paragraph{Referencia-algoritmusok.}
+\begin{itemize}
+  \item \textbf{Négyzet- és háromszögrács} (centralizált): szabályos rácspontokra telepít; a
+        háromszögrács ortogonális világban nem garantál lefedést.
+  \item \textbf{APF} - mesterséges potenciálmező (decentralizált): ágensek és akadályok taszító
+        erői; lokális minimumokban elakadhat, és nem garantál összefüggőséget.
+  \item \textbf{ISDA} - inkrementális önelhelyező algoritmus (centralizált): mindig a lefedés
+        határának egy véletlen pontjára küld új ágenst.
+  \item \textbf{IDQL} és \textbf{VDN} - MARL módszerek (DTDE, illetve CTDE), jutalom:
+        $\mathcal{R}=\alpha\cdot\text{lefedett terület}-\beta\cdot\text{ütközés}-\delta\cdot\text{szétkapcsolódás}$.
+        Számítási korlátok miatt csak $50\times50$-es világokon futtathatók.
+\end{itemize}
+Minden módszer megkapta a deallokációs lépést. Mérőszámok: \textbf{lefedettség} (\%),
+\textbf{lépésszám}, \textbf{végső ágensszám} (deallokáció után) és \textbf{csúcs ágensszám}.
+
+%=====================================================================
+\section{A cikk eredményei}
+
+\subsection{Lefedettség: ki oldja meg a POCGAGP-t?}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.82\linewidth]{paper_coverage.png}
+\caption{Átlagos lefedettség algoritmusonként az 1500 teszteseten (a cikk 15.~ábrájának
+közölt $\mu$ értékei alapján újrarajzolva). Kék: konzisztensen sikeres módszerek.}
+\label{fig:paperCov}
+\end{figure}
+
+A nyolc algoritmusból csak \textbf{három} - a CADENCE, a DADENCE és az ISDA - ér el minden
+világon 100\%-os lefedést (\ref{fig:paperCov}.~ábra). A rácsos módszereket elsősorban az idő korlátozza: a
+csúcs ágensszám ritkán éri el $\Nmax$-ot, a $\Tmax$ időkeret viszont rendszeresen elfogy, ezért a
+nagy, $250\times250$-es világokon buknak el. Az APF ágensei lokális minimumokban rekednek
+(67\%), a MARL-módszerek pedig már a legkisebb világokon is csak kb.~10\%-ot fednek le: nem
+általánosítanak, és sokszor az első ágens sem mozdul el $x_d$-ből, ami minden további indítást
+blokkol. Az APF ráadásul az egyetlen módszer, amely ágenseket \emph{veszít}: kb.\ $3\cdot10^5$
+telepített ágensből kb.~200-at ($\approx6{,}7\cdot10^{-4}$, azaz 0{,}067\%).
+
+\subsection{Hatékonyság a sikeres algoritmusok között}
+
+\begin{table}[!htbp]
+\centering
+\caption{A cikk fő kvantitatív megállapításai a sikeres algoritmusokra (a 16-18.~ábra és a VI.
+fejezet alapján).}\label{tab:paper}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Szempont & CADENCE & DADENCE & ISDA \\ \midrule
+Lefedettség & 100\% & 100\% & 100\% \\
+Lépésszám & \textbf{legkevesebb} & átl.\ $\approx$3100-zal több & legtöbb \\
+Végső ágensszám & átl.\ $\approx$4-gyel több & \textbf{legkevesebb} & több, mint a két új módszer \\
+Csúcs ágensszám & átl.\ $\approx$79-cel több & \textbf{legkevesebb} & sokkal több, mint DADENCE \\
+Garancia & $\le\Mvalid$ ágens & összefüggés + lefedés & lefedés (elég ágenssel) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A két új algoritmus között érdekes kettősség rajzolódik ki (\ref{tab:paper}.~táblázat):
+\begin{itemize}
+  \item A \textbf{CADENCE gyorsabb}: minden ágensnek saját célja van, egyszerre sokan mozognak,
+        így átlagosan kb.~3100 lépéssel kevesebb kell, mint a DADENCE-nek.
+  \item A \textbf{DADENCE takarékosabb}: átlagosan kb.~4-gyel kevesebb végső és kb.~79-cel kevesebb
+        csúcs ágenst használ. Ennek oka, hogy ágensei nincsenek csúcsokhoz kötve, és a telepítés
+        során folyamatosan átrendeződnek.
+  \item Mindkettő \textbf{felülmúlja az ISDA-t}: az ISDA több lépést igényel, és deallokáció után is
+        több ágens marad. A különbség a CADENCE-hez képest pusztán az elhelyezési politika: a
+        valid sarok jobb hely, mint a határ egy véletlen pontja.
+\end{itemize}
+
+\subsection{További megfigyelések}
+
+\paragraph{A quadtree-mérték igazolása.} Rögzített világméret mellett is (pl.\ a 60\,000-74\,000-es
+sávban csak $250\times250$-es világok vannak) mindhárom mérőszám nő a quadtree-mérettel. Az átlagos
+világméret ugrásai viszont főleg az APF lépésszámán látszanak, a DADENCE ágensszámán alig - tehát
+nem a méret, hanem a struktúra bonyolultsága hajtja a költséget.
+
+\paragraph{A valid sarkok közel optimálisak.} Egy minta DADENCE-futásban a 20 ágensből 13 (65\%)
+valid sarokban vagy közvetlenül mellette állt meg - pedig a DADENCE semmit sem tud a sarkokról. Mivel
+a DADENCE a legágenshatékonyabb módszer, ez megerősíti, hogy a sarok-alapú elhelyezés közel
+optimális.
+
+\paragraph{A deallokáció hatása.} A CADENCE deallokáció nélkül $\Nmax$ ágenssel végezne (a csúcs
+ágensszámmal egyezően), deallokációval a csúcs és a végső szám is jóval alacsonyabb. A rácsos
+módszereknél még nagyobb a nyereség: deallokáció nélkül a világnak csak kis részét fednék le
+$\Nmax$ ágenssel. A DADENCE-nél a nyereség szerény, mert eleve kevés felesleges ágenst telepít.
+
+\paragraph{Centralizált vs.\ decentralizált.} A decentralizált módszerek többsége (APF, IDQL, VDN)
+messze elmarad a centralizáltaktól. A DADENCE a kivétel: azért versenyképes, mert - az APF-fel
+és a MARL-lal ellentétben - \emph{explicit módon} kikényszeríti a lefedés bővülését és az
+összefüggőség fenntartását. A decentralizáció robusztussági előnye (nincs egyetlen hibapont) a
+kiértékelésben nem jelenik meg, de zajos kommunikáció vagy hardverhiba esetén döntő lehet.
+
+%=====================================================================
+\section{Reprodukció a saját demonstrátorral}
+
+Demonstrátorunk (Python, NumPy, NetworkX, Streamlit) a CADENCE-t, a DADENCE-t és az ISDA-t valósítja
+meg a cikk szerinti diszkrét világban, opcionális mohó deallokációval. A világokat BSP-alapú
+dungeon-generátor állítja elő, amely kikényszeríti a 2. és 3. feltevést. Beállítások: $\Nmax=\Mvalid$
+(\ref{thm:valid}.~tétel), $\Tmax=100\cdot\max(H,W)$ (a cikk 50/100/250-es méreteihez tartozó
+keretek közelítése). A látás cellaközéptől cellaközépig mintavételezett szakasszal működik, ami
+szimmetrikus, így teljesül az 1. feltevés.
+
+\subsection{Egy futás anatómiája ($40\times40$, seed 42)}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.45\linewidth]{world_corners.png}
+\caption{A tesztvilág teljes információval. Piros: valid $270^\circ$-os sarkok; zöld rombusz: a
+három lyuk bal-felső (invalid) sarka. Lemma~1 szerint a reflex sarkok száma $(82+12-4)/2=45$, ebből
+$h=3$ invalid, így $\Mvalid=42$ - a generátor sarokszámlálása pontosan ezt adja.}
+\label{fig:world}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.93\linewidth]{progress_grid.png}
+\caption{A három algoritmus ugyanazon a világon, kb.~30\%-os, kb.~70\%-os lefedésnél és a
+végállapotban. Sárga: lefedett, sötét: még nem látott terület; zöld négyzet: $x_d$; zöld vonalak:
+láthatósági élek; csillag: cél(ok); üres piros kör: felfedezett valid sarok (CADENCE).}
+\label{fig:progress}
+\end{figure}
+
+A \ref{fig:progress}.~ábrán jól látszik a három stratégia eltérése. A CADENCE egyszerre sok ágenst
+küld a felfedezett sarkokba (70\%-nál már 30 aktív ágens), majd a deallokáció 39-ről 13-ra csökkenti
+a számukat. A DADENCE ágensei együtt, egy közös cél felé haladnak, és végig kevesen vannak. Az ISDA
+egyszerre csak egy ágenst mozgat, ezért lassú.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.95\linewidth]{history.png}
+\caption{Lefedettség és aktív ágensszám a lépések függvényében (ugyanaz a futás). A CADENCE
+215, a DADENCE 308, az ISDA 787 lépés alatt éri el a 100\%-ot.}
+\label{fig:history}
+\end{figure}
+
+\subsection{Mini-benchmark: 3 méret $\times$ 5 seed $\times$ 3 algoritmus}
+
+\begin{table}[!htbp]
+\centering
+\caption{Átlag $\pm$ szórás 5 véletlen világon méretenként (deallokációval). Mind a 45 futás 100\%-os
+lefedéssel és $\Nmax$, $\Tmax$ betartásával zárult.}\label{tab:bench}
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Méret & Algoritmus & Lépésszám & Csúcs ágens & Végső ágens & $\Nmax$ \\ \midrule
+\multirow{3}{*}{$25\times25$} & CADENCE & $123.6\pm72.6$ & $19.4\pm4.2$ & $7.8\pm0.8$ & \multirow{3}{*}{22.0} \\
+ & DADENCE & $117.6\pm18.1$ & $8.4\pm1.1$ & $\mathbf{7.4\pm0.5}$ & \\
+ & ISDA & $201.6\pm67.6$ & $8.4\pm1.1$ & $8.4\pm1.1$ & \\ \midrule
+\multirow{3}{*}{$40\times40$} & CADENCE & $343.6\pm240.2$ & $41.4\pm4.7$ & $13.6\pm2.1$ & \multirow{3}{*}{41.4} \\
+ & DADENCE & $367.2\pm98.7$ & $\mathbf{13.4\pm1.3}$ & $\mathbf{12.2\pm1.3}$ & \\
+ & ISDA & $756.6\pm407.2$ & $14.8\pm2.4$ & $14.8\pm2.4$ & \\ \midrule
+\multirow{3}{*}{$60\times60$} & CADENCE & $\mathbf{554.0\pm467.6}$ & $85.6\pm12.5$ & $29.4\pm4.6$ & \multirow{3}{*}{92.4} \\
+ & DADENCE & $946.4\pm212.9$ & $\mathbf{26.2\pm5.4}$ & $\mathbf{23.8\pm3.8}$ & \\
+ & ISDA & $1976.0\pm768.4$ & $30.6\pm3.3$ & $30.6\pm3.3$ & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\linewidth]{bench.png}
+\caption{A \ref{tab:bench}.~táblázat grafikusan (hibasáv: szórás). A fekete vonal az
+$\Nmax=\Mvalid$ korlát.}
+\label{fig:bench}
+\end{figure}
+
+\paragraph{Páros összehasonlítás (előjelpróba).} Mivel az algoritmusok ugyanazokon a világokon és
+telepítési pontokon futottak, a 15 világon páros előjelpróbát végeztünk (kétoldalas $p$, döntetlenek
+nélkül):
+\begin{itemize}
+  \item \textbf{Végső ágensszám, DADENCE < CADENCE:} 11 győzelem, 0 vereség, 4 döntetlen, $p\approx0{,}001$.
+  \item \textbf{Csúcs ágensszám, DADENCE < CADENCE:} 15/15, $p\approx0{,}0001$.
+  \item \textbf{Lépésszám, CADENCE < ISDA és DADENCE < ISDA:} mindkettő 15/15, $p\approx0{,}0001$.
+  \item \textbf{Lépésszám, CADENCE vs.\ DADENCE:} összesítve 9:6 a CADENCE javára ($p\approx0{,}61$,
+        nem szignifikáns), de $60\times60$-on mind az 5 esetben a CADENCE gyorsabb.
+\end{itemize}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.55\linewidth]{dealloc.png}
+\caption{CADENCE deallokációval és anélkül. Deallokáció nélkül a végső ágensszám pontosan
+$\Mvalid$ (minden valid sarokba kerül ágens), deallokációval ennek kb.~harmada marad.}
+\label{fig:dealloc}
+\end{figure}
+
+\subsection{Értékelés: mennyire egyezik a cikkel?}
+
+A cikk mindhárom fő kvalitatív állítása reprodukálható:
+\begin{enumerate}
+  \item \textbf{Teljes lefedés:} mind a 45 futás 100\%-os lefedéssel, a korlátokon belül zárult.
+  \item \textbf{A DADENCE a legágenstakarékosabb}, a CADENCE csúcs ágensszáma a legmagasabb (közel
+        $\Nmax$-hoz), de a deallokáció ezt erősen visszavágja (\ref{fig:dealloc}.~ábra, a cikk
+        22.~ábrájának megfelelője).
+  \item \textbf{A CADENCE a nagyobb világokon a leggyorsabb}, az ISDA mindenütt a leglassabb.
+\end{enumerate}
+Az elméleti oldalt is ellenőrizhettük: a CADENCE deallokáció nélkül minden világon \emph{pontosan}
+$\Mvalid$ ágenst indított, ahogy azt az \ref{thm:valid}.~tétel és az 1.~állítás előrejelzi, és a csúcs
+ágensszám sosem lépte túl $\Nmax$-ot.
+
+Eltérések: kis világokon ($25\times25$) a CADENCE és a DADENCE lépésszáma hasonló, a CADENCE előnye
+csak a mérettel jelenik meg. A CADENCE lépésszámának nagy szórása abból adódik, hogy egy-egy távoli,
+későn felfedezett sarok hosszú utat igényel. A minta kicsi (15 világ), ezért a lépésszámra vonatkozó
+különbség nálunk nem szignifikáns. Egyszerűsítések: CADENCE-ben és ISDA-ban az átmenő ágensek
+áthaladhatnak egymáson; a DADENCE-ben ,,vonat''-lépést engedünk (egy ágens beléphet abba a cellába,
+amelyet egy másik ugyanabban a lépésben elhagy).
+
+%=====================================================================
+\section{Kritikai megjegyzések és korlátok}
+
+\begin{itemize}
+  \item \textbf{Ortogonális, kétdimenziós világ.} A garanciák a $90^\circ/270^\circ$-os geometriára
+        épülnek; nem ortogonális vagy 3D terekre a valid sarok fogalmát újra kell definiálni.
+  \item \textbf{Ideális érzékelés.} A modell kölcsönös, zajmentes, korlátlan hatótávú rálátást
+        feltételez (360°-os LiDAR). A valóságban a jelerősség csillapodik, és a láthatóság nem
+        feltétlenül szimmetrikus.
+  \item \textbf{Bőkezű $\Nmax$.} A tesztekben $\Nmax$ a legrosszabb esetre szóló korlát, ami
+        valós telepítésnél ritkán áll rendelkezésre; az algoritmusok viselkedése szűkebb kerettel
+        nincs vizsgálva.
+  \item \textbf{A decentralizáció előnye nem mért.} A DADENCE robusztussága (ágenskiesés,
+        kommunikációs hiba) a kiértékelésben nem jelenik meg.
+  \item \textbf{MARL-összevetés.} A MARL-módszereket csak $50\times50$-es világokon lehetett
+        futtatni, így a velük való összevetés a nagy világokra korlátozottan érvényes.
+\end{itemize}
+
+%=====================================================================
+\section{Összegzés}
+
+A cikk a POCGAGP formalizálásával a művészeti galéria probléma klasszikus, offline eredményeit egy
+gyakorlati, online MANET-telepítési feladathoz kapcsolja. A CADENCE a valid $270^\circ$-os sarkokra
+építve ismeretlen világban is tartja az ismert világra érvényes $\frac{n+2h-4}{2}$ korlátot, és a
+leggyorsabb módszer. A DADENCE decentralizáltan, közös céllal és lokális ellenőrzésekkel bizonyítottan
+megőrzi az összefüggőséget és a lefedést, közben a legkevesebb ágenst használja. 1500 tesztvilágon
+csak ez a kettő és az ISDA fedett le mindent, és mindkét új módszer hatékonyabb az ISDA-nál; a
+rácsos, potenciálmezős és tanuló módszerek nem oldják meg megbízhatóan a feladatot. Saját
+demonstrátorunk kisebb léptékben ugyanezt a képet adja. A választás a céltól függ: ha az idő számít,
+a CADENCE; ha az ágensszám vagy a decentralizáció, a DADENCE a jobb választás.
+
+\begin{thebibliography}{9}
+\bibitem{meriaux2025} E.~Meriaux, S.~Wen, L.-R.~Langevin, D.~Precup, A.~Loría, G.~Dudek:
+  \emph{On Mobile Ad Hoc Networks for Coverage of Partially Observable Worlds}.
+  arXiv:2512.09495 [cs.RO], 2025.
+\bibitem{chvatal} V.~Chvátal: A combinatorial theorem in plane geometry.
+  \emph{Journal of Combinatorial Theory, Series B}, 18(1):39-41, 1975.
+\bibitem{zylinski} P.~Żyliński: \emph{Cooperative guards: combinatorial bounds and complexity}.
+  PhD értekezés, Gdański Egyetem, 2004.
+\bibitem{orourke} J.~O'Rourke: \emph{Art Gallery Theorems and Algorithms}. Oxford University Press, 1987.
+\bibitem{howard} A.~Howard, M.~J.~Matarić, G.~S.~Sukhatme: An incremental self-deployment algorithm
+  for mobile sensor networks. \emph{Autonomous Robots}, 13(2):113-126, 2002.
+\end{thebibliography}
+
+\end{document}
